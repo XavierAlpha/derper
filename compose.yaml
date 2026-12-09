@@ -4,7 +4,10 @@ services:
     container_name: derper
     restart: unless-stopped
     environment:
-      HOSTNAME: "127.0.0.1" # Replace with the server's public IP or DNS name.
+      # Manual certificates: 127.0.0.1 is valid when using the logged CertName fingerprint.
+      # Set reachable IPv4/IPv6 addresses in the DERP map; HOSTNAME is not the bind address.
+      # Let's Encrypt: use a domain, or a public IP with ACME_IP_CERTS=true. GCP: use a domain.
+      HOSTNAME: "127.0.0.1"
       CERT_MODE: manual
       CERT_DIR: /root/derper-certs
       CONFIG_PATH: /var/lib/derper/derper.key
