@@ -1,0 +1,19 @@
+services:
+  derper:
+    image: camllia/derper:latest
+    container_name: derper
+    restart: unless-stopped
+    environment:
+      HOSTNAME: "127.0.0.1" # Replace with the server's public IP or DNS name.
+      CERT_MODE: manual
+      CERT_DIR: /root/derper-certs
+      CONFIG_PATH: /var/lib/derper/derper.key
+      VERIFY_CLIENTS: "true"
+    ports:
+      - "80:80/tcp"
+      - "443:443/tcp"
+      - "3478:3478/udp"
+    volumes:
+      - ./derper-certs:/root/derper-certs
+      - ./derper-state:/var/lib/derper
+      - /var/run/tailscale:/var/run/tailscale

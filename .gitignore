@@ -1,0 +1,4 @@
+/derper-certs/
+/derper-state/
+.env
+__pycache__/

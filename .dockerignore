@@ -1,0 +1,8 @@
+# Only source and Git metadata used for version stamping enter the build.
+**
+!.git
+!.git/**
+!third_party
+!third_party/tailscale
+!third_party/tailscale/**
+!entrypoint.sh

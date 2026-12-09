@@ -1,53 +1,64 @@
 #!/bin/sh
-check_cert() {
-    if [ "$CERT_MODE" = "letsencrypt" ]; then
-        echo "使用 Let's Encrypt 获取证书, 请合理配置域名（跳过自建证书）"
-        return
-    elif [ "$CERT_MODE" = "manual" ]; then
-        echo "手动证书模式"
-        if [ -f "$CERT_DIR/$HOSTNAME.crt" ] && [ -f "$CERT_DIR/$HOSTNAME.key" ]; then
-            echo "$CERT_DIR 文件夹中证书已存在且格式正确"
-            return
-        elif [ -f "*.crt" ] && [ -f "*.key" ]; then
-            echo "$CERT_DIR 文件夹中证书已存在但格式错误, 退出"
-            exit 1
-        else
-            echo "$CERT_DIR 文件夹中不存在证书文件。生成自签名证书"
-            CONF_FILE="ASN.conf"
-            cat > "$CONF_FILE" <<EOF
-[req]
-default_md = sha256
-prompt = no
-distinguished_name = req_distinguished_name
-req_extensions = v3_req
-x509_extensions = v3_req
+set -eu
 
-[req_distinguished_name]
-C = US
-ST = California
-L = Los Angeles
-O = Camellia Corp
-OU = Camellia Corp
-CN = $HOSTNAME
+if [ "$#" -eq 0 ]; then
+    set -- derper
+fi
+case "$1" in
+    -*) set -- derper "$@" ;;
+esac
 
-[v3_req]
-basicConstraints = CA:FALSE
-keyUsage = digitalSignature, keyEncipherment
-extendedKeyUsage = serverAuth
-subjectAltName = @alt_names
+# Keep shell/debug commands available without certificate setup or flag expansion.
+case "$1" in
+    derper|/usr/local/bin/derper) shift ;;
+    *) exec "$@" ;;
+esac
 
-[alt_names]
-IP.1 = $HOSTNAME
-EOF
-            mkdir -p "$CERT_DIR"
-            openssl ecparam -name prime256v1 -genkey -noout -out "$CERT_DIR/$HOSTNAME.key"
-            openssl req -x509 -nodes -new -key "$CERT_DIR/$HOSTNAME.key" -days 365 -out "$CERT_DIR/$HOSTNAME.crt" -config "$CONF_FILE" -extensions v3_req
-        fi
-    else
-        echo "未知的 CERTMODE 环境变量: $CERT_MODE"
-        exit 1
-    fi
-}
+# Only nightly currently exposes this optional flag.
+if [ -n "$ACME_EAB_ROLLOVER" ]; then
+    set -- "-acme-eab-rollover=$ACME_EAB_ROLLOVER" "$@"
+fi
 
-check_cert
+# Each environment value is exactly one argument. Explicit command-line flags
+# come last so they override the environment, including boolean false values.
+# HOSTNAME is explicitly provided by the image's ENV.
+# shellcheck disable=SC3028
+set -- derper \
+    "-a=$ADDR" \
+    "-accept-connection-limit=$ACCEPT_CONNECTION_LIMIT" \
+    "-accept-connection-burst=$ACCEPT_CONNECTION_BURST" \
+    "-acme-eab-kid=$ACME_EAB_KID" \
+    "-acme-eab-key=${ACME_EAB_KEY:-}" \
+    "-acme-email=$ACME_EMAIL" \
+    "-acme-ip-certs=$ACME_IP_CERTS" \
+    "-bootstrap-dns-names=$BOOTSTRAP_DNS" \
+    "-c=$CONFIG_PATH" \
+    "-certdir=$CERT_DIR" \
+    "-certmode=$CERT_MODE" \
+    "-derp=$RUN_DERP" \
+    "-dev=$DEV" \
+    "-disallow-app-names=$DISALLOW_APP_NAMES" \
+    "-home=$FLAGHOME" \
+    "-hostname=$HOSTNAME" \
+    "-http-port=$HTTP_PORT" \
+    "-mesh-psk-file=$MESH_PSKFILE" \
+    "-mesh-with=$MESH_WITH" \
+    "-rate-config=$RATE_CONFIG" \
+    "-secrets-cache-dir=$SECRETS_CACHEDIR" \
+    "-secrets-path-prefix=$SECRETS_PREFIX" \
+    "-secrets-url=$SECRETS_URL" \
+    "-socket=$SOCKET" \
+    "-stun=$RUN_STUN" \
+    "-stun-port=$STUN_PORT" \
+    "-tcp-keepalive-time=$TCP_KEEPALIVE_TIME" \
+    "-tcp-user-timeout=$TCP_USER_TIMEOUT" \
+    "-tcp-write-timeout=$TCP_WRITE_TIMEOUT" \
+    "-tcp-save-syn=$TCP_SAVE_SYN" \
+    "-verify-client-url=$VERIFY_CLIENT_URL" \
+    "-verify-client-url-fail-open=$VERIFY_FAIL_OPEN" \
+    "-verify-clients=$VERIFY_CLIENTS" \
+    "-ace=$ACE" \
+    "-version=$VERSION_FLAG" \
+    "$@"
+
 exec "$@"
