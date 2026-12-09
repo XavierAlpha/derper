@@ -5,44 +5,75 @@ on:
     - cron: '0 0 * * *'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: update-tailscale
+  cancel-in-progress: false
+
 jobs:
-  update_tailscale:
+  check:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-
+    permissions:
+      contents: write
+    outputs:
+      channels: ${{ steps.update.outputs.channels }}
+      ref: ${{ steps.update.outputs.ref }}
     steps:
-      - name: Checkout main repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
-          submodules: true
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Update
+          submodules: recursive
+      - name: Check derper build inputs for each channel
+        id: update
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          OLD_SHA=$(git -C third_party/tailscale rev-parse --short HEAD)
-          echo "Tailscale before update: $OLD_SHA"
-          git submodule update --remote --recursive third_party/tailscale
-          NEW_SHA=$(git -C third_party/tailscale rev-parse --short main)
-          echo "Tailscale after update:  $NEW_SHA"
-          if git diff --exit-code; then
-            FLAG=0
-            echo "No submodule changes; Restore FLAG."
-            git config --global user.name "gitbot"
-            git config --global user.email "bot@noreply.github.com"
-            git tag -f -a derper-changed -m "$FLAG"
-            git push -f origin refs/tags/derper-changed
+          CHANNELS=()
+          OLD_SHA=$(git -C third_party/tailscale rev-parse HEAD)
+          git -C third_party/tailscale fetch origin main
+          NEW_SHA=$(git -C third_party/tailscale rev-parse FETCH_HEAD)
+          NIGHTLY_CHANGED=$(python3 scripts/derper-changes.py "$OLD_SHA" "$NEW_SHA")
+          if [[ "$NIGHTLY_CHANGED" == "true" ]]; then
+            git -C third_party/tailscale switch --detach "$NEW_SHA"
+            CHANNELS+=(nightly)
+          fi
+
+          OLD_TAG=$(cat .github/tailscale-stable)
+          NEW_TAG=$(gh api repos/tailscale/tailscale/releases/latest --jq .tag_name)
+          if [[ "$OLD_TAG" != "$NEW_TAG" ]]; then
+            git -C third_party/tailscale fetch origin \
+              "refs/tags/$OLD_TAG:refs/tags/$OLD_TAG" \
+              "refs/tags/$NEW_TAG:refs/tags/$NEW_TAG"
+            STABLE_CHANGED=$(python3 scripts/derper-changes.py "$OLD_TAG" "$NEW_TAG")
+            if [[ "$STABLE_CHANGED" == "true" ]]; then
+              printf '%s\n' "$NEW_TAG" > .github/tailscale-stable
+              CHANNELS+=(latest)
+            fi
+          fi
+
+          CHANNEL_JSON=$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1:]))' "${CHANNELS[@]}")
+          echo "channels=$CHANNEL_JSON" >> "$GITHUB_OUTPUT"
+          if [[ ${#CHANNELS[@]} -eq 0 ]]; then
+            echo "No relevant upstream changes; nothing to commit or publish."
             exit 0
           fi
-          git config --global user.name "gitbot"
-          git config --global user.email "bot@noreply.github.com"
-          git commit -am "Update tailscale to $NEW_SHA"
-          git push origin "${{ github.ref_name }}"
-          if git -C third_party/tailscale diff --exit-code "$OLD_SHA" "$NEW_SHA" -- cmd/derper; then
-            FLAG=0
-          else
-            FLAG=1
-          fi
-          echo "Derper changed? $FLAG"
-          git tag -f -a derper-changed -m "$FLAG"
-          git push -f origin refs/tags/derper-changed
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add third_party/tailscale .github/tailscale-stable
+          git commit -m "Update derper build inputs: ${CHANNELS[*]}"
+          git push origin HEAD:main
+          echo "ref=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: check
+    if: needs.check.outputs.channels != '[]'
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/deploy.yml
+    with:
+      channels: ${{ needs.check.outputs.channels }}
+      ref: ${{ needs.check.outputs.ref }}
+    secrets: inherit
